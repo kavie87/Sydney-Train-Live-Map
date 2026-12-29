@@ -46,7 +46,7 @@ const state = {
 };
 
 let lineFeatures = [];
-let singleStroke = false;
+let familyCorridors = false;
 let directionFeatures = [];
 let defaultPalette = {};
 let infrastructure = [];
@@ -1087,7 +1087,7 @@ function lineFilter() {
 function serviceColour() {
   const preferred = catalog.filter(({code}) => state.lines.has(code));
   if (!preferred.length) return ["get", "color"];
-  return ["case", ...(!singleStroke ? [["==", ["get", "shared_gold"], true], "#F99D1C"] : []),
+  return ["case", ...(!familyCorridors ? [["==", ["get", "shared_gold"], true], "#F99D1C"] : []),
     ...preferred.flatMap(({code, color}) => [hasService(code), color]), ["get", "color"]];
 }
 
@@ -1096,7 +1096,7 @@ function lineNameExpr() {
   const codes = ORDER.filter((code) => state.lines.has(code));
   if (!codes.length) return "";
   // Shared names are computed once per selection, not once per tile.
-  if (singleStroke) return ["get", "visible_name"];
+  if (familyCorridors) return ["get", "visible_name"];
   return ["case", ...codes.flatMap((code) => [hasService(code), code]), ""];
 }
 
@@ -1467,7 +1467,7 @@ function syncFleetMenu() {
 let visibleNameKey = null;
 function applyMap() {
   if (!mapReady) return;
-  if (singleStroke && map.getSource("lines")) {
+  if (familyCorridors && map.getSource("lines")) {
     const key = [...state.lines].sort().join(",");
     if (key !== visibleNameKey) {
       visibleNameKey = key;
@@ -1479,7 +1479,7 @@ function applyMap() {
   }
   const filter = lineFilter();
   const opacity = lineOpacity();
-  const offset = singleStroke ? 0 : offsetExpr();
+  const offset = offsetExpr();
   const solid = ["all", filter, ["!=", ["get", "dash"], 1]];
   const dashed = ["all", filter, ["==", ["get", "dash"], 1]];
   for (const id of ["lines-casing", "lines-color", "lines-dash"]) {
@@ -2141,14 +2141,17 @@ async function main() {
     return;
   }
   const collection = await response.json();
-  for (const path of ["/single-corridors.geojson", "/service-corridors.geojson", "/corridors.geojson"]) {
+  for (const path of ["/family-corridors.geojson", "/service-corridors.geojson", "/corridors.geojson"]) {
     const corridorResponse = await fetch(path);
     if (!corridorResponse.ok) continue;
     const corridors = await corridorResponse.json();
     if (corridors.features?.length) {
-      if (path === "/single-corridors.geojson") {
-        singleStroke = true;
-        lineFeatures = corridors.features;
+      if (path === "/family-corridors.geojson") {
+        familyCorridors = true;
+        const packed = corridors.features.map(feature => ({
+          ...feature, properties: {...feature.properties, slot: feature.properties.display_slot},
+        }));
+        lineFeatures = smoothServiceJoins(packed.map(spreadTownHallTunnels).map(spaceWesternGold));
         // Direction inference uses the original surveyed service geometry,
         // not the simplified shared display alignment.
         const surveyed = await fetch("/service-corridors.geojson");
@@ -2168,7 +2171,7 @@ async function main() {
     const paletteResponse = await fetch("/colours.json");
     if (paletteResponse.ok) {
       const palette = await paletteResponse.json();
-      if (singleStroke) palette.BMT = palette.T1;
+      if (familyCorridors) palette.BMT = palette.T1;
       defaultPalette = palette;
       for (const feature of lineFeatures) {
         const hex = palette[feature.properties.line];
