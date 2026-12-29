@@ -8,6 +8,7 @@ import csv
 import gzip
 import io
 import json
+import math
 import os
 import re
 import sqlite3
@@ -633,6 +634,8 @@ def decode_feed(raw):
         label = descriptor.label or descriptor.id or entity.id or ""
         vid = descriptor.id or entity.id or label
         bearing = float(position.bearing) if position.HasField("bearing") else None
+        if bearing is not None and (not math.isfinite(bearing) or not 0 <= bearing <= 360):
+            bearing = None
         speed = round(float(position.speed) * 3.6, 1) if position.HasField("speed") else None
         timestamp = int(vehicle.timestamp) if vehicle.HasField("timestamp") and vehicle.timestamp else None
         info = match_line(route_id, label)
@@ -647,6 +650,7 @@ def decode_feed(raw):
             cars = trip_cars
         found.append({
             "id": vid or f"{trip_id}:{lat:.4f}:{lon:.4f}",
+            "vehicleId": descriptor.id or "",
             "run": run_number(trip_id, label),
             "tripId": trip_id,
             "routeId": route_id,
@@ -656,7 +660,7 @@ def decode_feed(raw):
             "group": info["group"] if info else "Other",
             "lat": round(lat, 5),
             "lon": round(lon, 5),
-            "bearing": None if bearing is None else round(bearing),
+            "bearing": None if bearing is None else round(bearing) % 360,
             "speed": speed,
             "timestamp": timestamp,
             "label": label,
@@ -893,13 +897,64 @@ def fetch_feed(name, urls, key):
 def prefer_vehicle(new, old):
     new_link = new.get("source") == "NSW TrainLink"
     old_link = old.get("source") == "NSW TrainLink"
+    new_time, old_time = new.get("timestamp") or 0, old.get("timestamp") or 0
+    if new_time != old_time:
+        return new_time > old_time
     if new_link != old_link:
         return new_link
-    return (new.get("timestamp") or 0) >= (old.get("timestamp") or 0)
+    return new.get("bearing") is not None and old.get("bearing") is None
+
+
+MAINLINE_FEEDS = {"Sydney Trains", "NSW TrainLink"}
+
+
+def merge_vehicle_reports(reports):
+    """One marker per known physical vehicle/run; coordinates never identify a train."""
+    groups = []
+    aliases = {}
+    for vehicle in reports:
+        source = vehicle.get("source", "")
+        namespace = "mainline" if source in MAINLINE_FEEDS else source
+        # Run numbers identify the duplicated mainline feed reports. A
+        # descriptor ID additionally catches one consist during a run change.
+        run = vehicle.get("run")
+        ident = vehicle.get("vehicleId")
+        keys = [(source, "record", vehicle["id"])]
+        if ident:
+            keys.append((namespace, "vehicle", ident))
+        if namespace == "mainline" and run not in (None, "", "—"):
+            keys.append((namespace, "run", run))
+        linked = {aliases[k] for k in keys if k in aliases}
+        winner = vehicle
+        all_keys = set(keys)
+        for index in sorted(linked):
+            previous, old_keys = groups[index]
+            if prefer_vehicle(previous, winner):
+                winner = previous
+            all_keys.update(old_keys)
+            groups[index] = None
+        index = len(groups)
+        groups.append((winner, all_keys))
+        for alias in all_keys:
+            aliases[alias] = index
+    result = []
+    for group in groups:
+        if group is None:
+            continue
+        winner, _ = group
+        source = winner.get("source", "")
+        namespace = "mainline" if source in MAINLINE_FEEDS else source
+        # Retain independent identities across different modes even if their
+        # providers happen to reuse the same vehicle ID.
+        identity = (f"{namespace}:vehicle:{winner['vehicleId']}" if winner.get("vehicleId")
+                    else f"{namespace}:run:{winner['run']}" if namespace == "mainline" and winner.get("run") not in (None, "", "—")
+                    else f"{source}:record:{winner['id']}")
+        result.append({**winner, "id": identity})
+    return result
 
 
 def fetch_vehicles(key):
-    merged = {}
+    reports = []
     errors = []
     for name, urls in FEEDS:
         vehicles, error = fetch_feed(name, urls, key)
@@ -912,18 +967,8 @@ def fetch_vehicles(key):
             error = None
         if error and not vehicles:
             errors.append(error)
-        for vehicle in vehicles:
-            vehicle["source"] = name
-            # Sydney Trains and NSW TrainLink publish the same intercity run.
-            # Metro and light rail must not share that key or a tram can replace a train.
-            if name in ("Sydney Trains", "NSW TrainLink"):
-                dedup = vehicle["run"] if vehicle["run"] not in ("", "—") else vehicle["id"]
-            else:
-                dedup = f"{name}:{vehicle['id']}"
-            previous = merged.get(dedup)
-            if previous is None or prefer_vehicle(vehicle, previous):
-                merged[dedup] = vehicle
-    vehicles = sorted(merged.values(), key=lambda item: (item["line"] or "zzz", item["run"]))
+        reports.extend({**vehicle, "source": name} for vehicle in vehicles)
+    vehicles = sorted(merge_vehicle_reports(reports), key=lambda item: (item["line"] or "zzz", item["run"]))
     fill_aims(vehicles)
     return {
         "ok": bool(vehicles) or not errors,

@@ -35,6 +35,9 @@ def main():
         assert json.loads(get("/lines.geojson"))["features"]
         overlay = json.loads(get("/service-corridors.geojson"))["features"]
         assert any(f["properties"].get("service_ids") == ["T9", "CCN"] for f in overlay)
+        single = json.loads(get("/single-corridors.geojson"))["features"]
+        assert any(set(f["properties"]["service_ids"]) >= {"T1", "BMT"} for f in single)
+        assert all(f["properties"]["slot"] == 0 for f in single)
         yard = json.loads(get("/infrastructure/rossmore.geojson"))["features"]
         assert len(yard) == 56
         # XYZ zoom zero covers NSW; the served tile is independent of OpenFreeMap.

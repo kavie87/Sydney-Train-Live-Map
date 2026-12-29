@@ -46,6 +46,9 @@ const state = {
 };
 
 let lineFeatures = [];
+let singleStroke = false;
+let directionFeatures = [];
+let defaultPalette = {};
 let infrastructure = [];
 const DIAG = new URLSearchParams(location.search).has("diag");
 let catalog = [];
@@ -638,6 +641,8 @@ function tripTitle(vehicle) {
 }
 
 function colourFor(code, fallback) {
+  const entry = catalog.find((item) => item.code === code);
+  if (entry) return entry.color;
   const feature = lineFeatures.find((item) => item.properties.line === code);
   return feature ? feature.properties.color : (fallback || "#E6B325");
 }
@@ -715,7 +720,7 @@ function buildCatalog(features, sourceFeatures = []) {
   const membership = new Set(features.flatMap((feature) => feature.properties.service_ids || []));
   for (const {properties: props} of sourceFeatures) {
     if (!membership.has(props.line) || byCode.has(props.line)) continue;
-    const official = features.find((feature) => feature.properties.service_ids?.includes(props.line)).properties.official;
+    const official = defaultPalette[props.line] || props.color || features.find((feature) => feature.properties.service_ids?.includes(props.line)).properties.official;
     byCode.set(props.line, {
       code: props.line,
       group: props.group,
@@ -1082,21 +1087,24 @@ function lineFilter() {
 function serviceColour() {
   const preferred = catalog.filter(({code}) => state.lines.has(code));
   if (!preferred.length) return ["get", "color"];
-  return ["case", ["==", ["get", "shared_gold"], true], "#F99D1C",
+  return ["case", ...(!singleStroke ? [["==", ["get", "shared_gold"], true], "#F99D1C"] : []),
     ...preferred.flatMap(({code, color}) => [hasService(code), color]), ["get", "color"]];
 }
 
-// A shared stroke takes the first name in the list that is switched on.
+// A shared stroke lists enabled services; legacy overlays use the first name.
 function lineNameExpr() {
   const codes = ORDER.filter((code) => state.lines.has(code));
   if (!codes.length) return "";
+  // Shared names are computed once per selection, not once per tile.
+  if (singleStroke) return ["get", "visible_name"];
   return ["case", ...codes.flatMap((code) => [hasService(code), code]), ""];
 }
 
 function lineOpacity() {
   const groups = [...state.fleets].map((id) => FLEET_GROUPS[id]).filter(Boolean);
   if (groups.length) {
-    return ["case", ["in", ["get", "group"], ["literal", groups]], 1, 0.12];
+    return ["case", ["any", ...groups.map((group) => ["in", "," + group + ",",
+      ["concat", ",", ["coalesce", ["get", "groups"], ["get", "group"]], ","]])], 1, 0.12];
   }
   const query = state.query.trim().toLowerCase();
   if (!query) return 1;
@@ -1186,8 +1194,8 @@ function bearingAlongLine(line, lon, lat, aimLon, aimLat) {
   if (!line) return null;
   let best = null;
   let bestDistance = 250 * 250;
-  for (const feature of lineFeatures) {
-    if (feature.properties.line !== line) continue;
+  for (const feature of directionFeatures.length ? directionFeatures : lineFeatures) {
+    if (!(feature.properties.service_ids || [feature.properties.line]).includes(line)) continue;
     for (const ring of lineRings(feature)) {
       for (let index = 1; index < ring.length; index++) {
         const distance = segmentDistance2(lon, lat, ring[index - 1], ring[index]);
@@ -1207,7 +1215,8 @@ function bearingAlongLine(line, lon, lat, aimLon, aimLat) {
 
 function directionFromAim(vehicle) {
   const aim = vehicle.aim;
-  if (!aim || aim.length < 2) return null;
+  if (!aim || aim.length < 2 || !aim.slice(0, 2).every(Number.isFinite) ||
+      metersBetween(vehicle.lon, vehicle.lat, aim[0], aim[1]) < 10) return null;
   const along = bearingAlongLine(vehicle.line, vehicle.lon, vehicle.lat, aim[0], aim[1]);
   const bearing = along == null
     ? bearingBetween(vehicle.lon, vehicle.lat, aim[0], aim[1])
@@ -1217,11 +1226,13 @@ function directionFromAim(vehicle) {
 
 function applyDirection(vehicles) {
   for (const vehicle of vehicles) {
-    let bearing = vehicle.bearing;
+    let bearing = Number.isFinite(vehicle.bearing) && vehicle.bearing >= 0 && vehicle.bearing <= 360 ? vehicle.bearing % 360 : null;
     if (bearing == null) bearing = directionFromAim(vehicle);
     if (bearing == null) {
       const prior = lastPlace.get(vehicle.id);
-      if (prior) {
+      if (prior && prior.tripId === vehicle.tripId && prior.run === vehicle.run &&
+          prior.timestamp <= (vehicle.timestamp || 0) &&
+          (vehicle.timestamp || 0) - prior.timestamp <= 180 && Date.now() - prior.observed <= 180000) {
         const moved = metersBetween(prior.lon, prior.lat, vehicle.lon, vehicle.lat);
         if (moved > 80 && moved < 5000) {
           bearing = Math.round(bearingBetween(prior.lon, prior.lat, vehicle.lon, vehicle.lat));
@@ -1235,15 +1246,34 @@ function applyDirection(vehicles) {
       lon: vehicle.lon,
       lat: vehicle.lat,
       bearing: bearing == null ? null : bearing,
+      tripId: vehicle.tripId, run: vehicle.run, timestamp: vehicle.timestamp || 0, observed: Date.now(),
     });
   }
+  const active = new Set(vehicles.map((vehicle) => vehicle.id));
+  for (const id of lastPlace.keys()) if (!active.has(id)) lastPlace.delete(id);
+}
+
+// Defend against repeated IDs before creating marker features.
+// Never deduplicate by coordinate or bearing.
+function uniqueVehicleReports(vehicles) {
+  const unique = new Map();
+  for (const vehicle of vehicles) {
+    if (!vehicle.id) continue;
+    const old = unique.get(vehicle.id);
+    if (!old || (vehicle.timestamp || 0) > (old.timestamp || 0) ||
+        ((vehicle.timestamp || 0) === (old.timestamp || 0) && old.bearing == null && vehicle.bearing != null)) {
+      unique.set(vehicle.id, vehicle);
+    }
+  }
+  return [...unique.values()];
 }
 
 function trainCollection() {
   return {
     type: "FeatureCollection",
-    features: state.vehicles.filter(trainMatches).map((vehicle) => ({
+    features: uniqueVehicleReports(state.vehicles).filter(trainMatches).map((vehicle) => ({
       type: "Feature",
+      id: vehicle.id,
       properties: {
         id: vehicle.id,
         run: vehicle.run,
@@ -1254,7 +1284,7 @@ function trainCollection() {
         color: colourFor(vehicle.line, vehicle.color),
         scheduled: vehicle.line ? 1 : 0,
         fleet: fleetOf(vehicle),
-        bearing: vehicle.bearing == null ? -1 : vehicle.bearing,
+        bearing: Number.isFinite(vehicle.bearing) && vehicle.bearing >= 0 && vehicle.bearing < 360 ? vehicle.bearing : -1,
         timestamp: vehicle.timestamp || 0,
         stale: isStale(vehicle) ? 1 : 0,
       },
@@ -1434,11 +1464,22 @@ function syncFleetMenu() {
   $("fleet-label").textContent = fleetLabel();
 }
 
+let visibleNameKey = null;
 function applyMap() {
   if (!mapReady) return;
+  if (singleStroke && map.getSource("lines")) {
+    const key = [...state.lines].sort().join(",");
+    if (key !== visibleNameKey) {
+      visibleNameKey = key;
+      for (const {properties: p} of lineFeatures) {
+        p.visible_name = p.service_ids.filter((code) => state.lines.has(code)).join("/");
+      }
+      map.getSource("lines").setData({type: "FeatureCollection", features: lineFeatures});
+    }
+  }
   const filter = lineFilter();
   const opacity = lineOpacity();
-  const offset = offsetExpr();
+  const offset = singleStroke ? 0 : offsetExpr();
   const solid = ["all", filter, ["!=", ["get", "dash"], 1]];
   const dashed = ["all", filter, ["==", ["get", "dash"], 1]];
   for (const id of ["lines-casing", "lines-color", "lines-dash"]) {
@@ -1593,11 +1634,12 @@ function addLayers() {
       },
     }, before);
   }
+  visibleNameKey = null;
   map.addSource("lines", {
     type: "geojson",
     data: { type: "FeatureCollection", features: lineFeatures },
   });
-  map.addSource("trains", { type: "geojson", data: emptyCollection() });
+  map.addSource("trains", { type: "geojson", data: emptyCollection(), promoteId: "id" });
 
   const layout = {
     "line-cap": "round",
@@ -1828,6 +1870,9 @@ function bindMapEvents() {
     const lines = map.queryRenderedFeatures(event.point, { layers: lineLayers });
     if (!lines.length) return;
     const props = lines[0].properties;
+    const codes = (props.routes || props.line).split(",");
+    const enabled = codes.filter((code) => state.lines.has(code));
+    const names = codes.map((code) => catalog.find((item) => item.code === code)?.name || code);
     const diag = new URLSearchParams(location.search).has("diag");
     const detail = diag
       ? `<div class="muted">Corridor ${esc(props.corridor)} · lane ${esc(props.lane)} of ${esc(props.lanes)} · ${esc(props.match || "")}</div>
@@ -1835,8 +1880,8 @@ function bindMapEvents() {
       : "";
     popup.setLngLat(event.lngLat).setHTML(
       `<div class="pop">
-        <div class="pop-run" style="color:${esc(props.color)}">${esc(props.service_ids ? props.routes.replaceAll(",", " / ") : props.line)}</div>
-        <div>${esc(props.name)}</div>
+        <div class="pop-run" style="color:${esc(colourFor(enabled[0], props.color))}">${esc(codes.join(" / "))}</div>
+        <div>${esc(names.join(" · "))}</div>
         <div class="muted">${esc(props.variant || "")}</div>
         ${detail}
       </div>`
@@ -1892,6 +1937,8 @@ function initMap() {
     zoom: 10,
     hash: true,
     attributionControl: true,
+    // Do not crossfade the old direction icon into a newly reported bearing.
+    fadeDuration: 0,
   });
   map.addControl(new maplibregl.NavigationControl({ showCompass: false }), "top-right");
   popup = new maplibregl.Popup({ closeButton: true, maxWidth: "260px" });
@@ -1932,7 +1979,7 @@ async function poll() {
     const response = await fetch("/api/vehicles", { cache: "no-store" });
     const payload = await response.json();
     state.hasKey = !!payload.hasKey;
-    state.vehicles = (payload.vehicles || []).filter((vehicle) => !isCoach(vehicle));
+    state.vehicles = uniqueVehicleReports((payload.vehicles || []).filter((vehicle) => !isCoach(vehicle)));
     applyDirection(state.vehicles);
     state.message = payload.message || "";
     state.feedErrors = payload.feedErrors || [];
@@ -2051,7 +2098,7 @@ function wire() {
     const fitButton = event.target.closest("[data-fit]");
     if (fitButton) {
       const code = fitButton.dataset.fit;
-      fit(boundsFor((feature) => feature.properties.line === code), 13);
+      fit(boundsFor((feature) => (feature.properties.service_ids || [feature.properties.line]).includes(code)), 13);
       return;
     }
     const group = event.target.closest(".group-btn");
@@ -2094,11 +2141,20 @@ async function main() {
     return;
   }
   const collection = await response.json();
-  for (const path of ["/service-corridors.geojson", "/corridors.geojson"]) {
+  for (const path of ["/single-corridors.geojson", "/service-corridors.geojson", "/corridors.geojson"]) {
     const corridorResponse = await fetch(path);
     if (!corridorResponse.ok) continue;
     const corridors = await corridorResponse.json();
     if (corridors.features?.length) {
+      if (path === "/single-corridors.geojson") {
+        singleStroke = true;
+        lineFeatures = corridors.features;
+        // Direction inference uses the original surveyed service geometry,
+        // not the simplified shared display alignment.
+        const surveyed = await fetch("/service-corridors.geojson");
+        if (surveyed.ok) directionFeatures = (await surveyed.json()).features || [];
+        break;
+      }
       const packed = corridors.features.map(feature => {
         const {display_slot: slot} = feature.properties;
         return Number.isFinite(slot) ? {...feature, properties: {...feature.properties, slot}} : feature;
@@ -2112,6 +2168,8 @@ async function main() {
     const paletteResponse = await fetch("/colours.json");
     if (paletteResponse.ok) {
       const palette = await paletteResponse.json();
+      if (singleStroke) palette.BMT = palette.T1;
+      defaultPalette = palette;
       for (const feature of lineFeatures) {
         const hex = palette[feature.properties.line];
         if (hex) feature.properties.color = hex;
