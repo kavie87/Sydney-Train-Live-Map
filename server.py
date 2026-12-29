@@ -5,6 +5,7 @@ configured, proxies the live vehicle-position feeds.
 """
 
 import csv
+import gzip
 import io
 import json
 import os
@@ -15,6 +16,7 @@ import time
 import urllib.error
 import urllib.request
 import zipfile
+from contextlib import closing
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
@@ -27,6 +29,9 @@ ROOT = Path(__file__).parent
 PUBLIC = (ROOT / "public").resolve()
 LINES_PATH = ROOT / "data" / "lines.geojson"
 STOPS_PATH = ROOT / "data" / "stops.json"
+RAIL_TILES_PATH = ROOT / "data" / "railways.mbtiles"
+RAIL_TILE_ROUTE = re.compile(r"^/infrastructure/railways/20261229-v1/([0-9]{1,2})/([0-9]{1,6})/([0-9]{1,6})\.pbf$")
+RAIL_TILE_MAX_ZOOM = 14
 GTFS_DIR = ROOT / "data" / "gtfs"
 TIMETABLE_DB = GTFS_DIR / "timetable.sqlite"
 CONFIG_PATH = Path(os.environ.get("CONFIG_PATH", ROOT / "config.json"))
@@ -969,12 +974,51 @@ def status_payload():
     }
 
 
+def rail_tile(z, x, y):
+    """Read a bundled XYZ tile; MBTiles stores rows in the opposite (TMS) order."""
+    if not 0 <= z <= RAIL_TILE_MAX_ZOOM or not (0 <= x < 2**z and 0 <= y < 2**z):
+        raise ValueError("Invalid railway tile coordinates")
+    with closing(sqlite3.connect(RAIL_TILES_PATH.resolve().as_uri() + "?mode=ro&immutable=1", uri=True)) as db:
+        row = db.execute(
+            "SELECT tile_data FROM tiles WHERE zoom_level=? AND tile_column=? AND tile_row=?",
+            (z, x, 2**z - 1 - y),
+        ).fetchone()
+    return row[0] if row else b""
+
+
 class Handler(BaseHTTPRequestHandler):
     def log_message(self, fmt, *args):
         print("[%s] %s" % (self.log_date_time_string(), fmt % args))
 
     def do_GET(self):
         path = urlparse(self.path).path
+        if path.startswith("/infrastructure/railways/"):
+            match = RAIL_TILE_ROUTE.fullmatch(path)
+            if not match:
+                self.send_error(404)
+                return
+            try:
+                body = rail_tile(*map(int, match.groups()))
+            except ValueError:
+                self.send_error(404)
+                return
+            except sqlite3.Error:
+                self.send_error(503, "Rail infrastructure unavailable")
+                return
+            # The source is versioned, immutable, and generated with gzip tiles.
+            # Empty valid tiles are returned as empty protobuf messages, not 404s.
+            encoding = None
+            if body.startswith(b"\x1f\x8b"):
+                accepted = [part.split(";")[0].strip().lower()
+                            for part in self.headers.get("Accept-Encoding", "").split(",")
+                            if not re.search(r";\s*q=0(?:\.0*)?\s*$", part)]
+                if "gzip" in accepted or "*" in accepted:
+                    encoding = "gzip"
+                else:
+                    body = gzip.decompress(body)
+            self.send_bytes(body, "application/vnd.mapbox-vector-tile", cache=True,
+                            encoding=encoding, vary_encoding=True)
+            return
         if path == "/api/vehicles":
             self.send_json(vehicle_payload())
             return
@@ -1013,10 +1057,14 @@ class Handler(BaseHTTPRequestHandler):
         body = json.dumps(payload).encode("utf-8")
         self.send_bytes(body, "application/json; charset=utf-8", cache=False)
 
-    def send_bytes(self, body, content_type, cache=False):
+    def send_bytes(self, body, content_type, cache=False, encoding=None, vary_encoding=False):
         self.send_response(200)
         self.send_header("Content-Type", content_type)
         self.send_header("Content-Length", str(len(body)))
+        if encoding:
+            self.send_header("Content-Encoding", encoding)
+        if vary_encoding:
+            self.send_header("Vary", "Accept-Encoding")
         self.send_header("Cache-Control", "public, max-age=86400" if cache else "no-store")
         self.end_headers()
         self.wfile.write(body)

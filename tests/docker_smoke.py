@@ -1,12 +1,13 @@
 """Verify the packaged map and its map-only API before publishing an image."""
 
+import gzip
 import json
 import os
 import subprocess
 import sys
 import time
-from urllib.error import URLError
-from urllib.request import urlopen
+from urllib.error import HTTPError, URLError
+from urllib.request import Request, urlopen
 
 
 def get(path):
@@ -36,6 +37,21 @@ def main():
         assert any(f["properties"].get("service_ids") == ["T9", "CCN"] for f in overlay)
         yard = json.loads(get("/infrastructure/rossmore.geojson"))["features"]
         assert len(yard) == 56
+        # XYZ zoom zero covers NSW; the served tile is independent of OpenFreeMap.
+        tile = "/infrastructure/railways/20261229-v1/0/0/0.pbf"
+        raw = get(tile)
+        assert raw and not raw.startswith(b"\x1f\x8b")
+        with urlopen(Request("http://127.0.0.1:18793" + tile, headers={"Accept-Encoding": "gzip"})) as response:
+            assert response.headers["Content-Encoding"] == "gzip"
+            assert response.headers["Vary"] == "Accept-Encoding"
+            assert gzip.decompress(response.read()) == raw
+        assert get("/infrastructure/railways/20261229-v1/14/0/0.pbf") == b""
+        try:
+            get("/infrastructure/railways/20261229-v1/15/0/0.pbf")
+        except HTTPError as error:
+            assert error.code == 404
+        else:
+            raise AssertionError("out-of-range tile should return 404")
         assert json.loads(get("/api/vehicles"))["vehicles"] == []
         print("Packaged map smoke test passed")
     finally:

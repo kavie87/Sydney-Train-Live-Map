@@ -1514,7 +1514,7 @@ function stylePhysicalRail(layer, dark) {
   return {
     ...layer,
     // Expose existing rail features earlier where the vector tiles contain them.
-    // The separate surveyed yard layer covers Rossmore even when tiles omit rail.
+    // The statewide infrastructure layer is independent of the basemap tiles.
     ...(siding ? {minzoom: Math.min(layer.minzoom ?? 12, 12)} : {}),
     ...(mainRail ? {minzoom: Math.min(layer.minzoom ?? 11, 11)} : {}),
     paint: {
@@ -1529,50 +1529,53 @@ function stylePhysicalRail(layer, dark) {
   };
 }
 
-// Static, source-derived railway geometry. This is not a service-route
-// extension, and it must not be used to snap or move a reported train.
-const YARD_DATASETS = [
-  {id: "rossmore", url: "/infrastructure/rossmore.geojson"},
-];
+// Locally served vector tiles of the official operational NSW railway
+// infrastructure. The tile pyramid exists independently of OpenFreeMap and
+// overzooms beyond its highest native level. Never use it to snap trains.
+const RAIL_INFRASTRUCTURE = {
+  id: "nsw-rail-infrastructure",
+  url: "/infrastructure/railways/20261229-v1/{z}/{x}/{y}.pbf",
+  bounds: [140.98, -36.45, 153.15, -28.32],
+  maxzoom: 14,
+};
 
-function yardRailPaint(dark) {
+function physicalRailPaint(dark) {
   return {
     "line-color": dark ? "#a1a1aa" : "#64748b",
     "line-width": ["interpolate", ["linear"], ["zoom"],
-      8, 1.0, 10, 1.5, 13, 1.7, 15, 1.9, 17, 1.9],
-    // At overview scales adjacent rails naturally converge visually. Fade
-    // to the detailed native basemap at close range to avoid double strokes.
+      0, 0.65, 5, 0.9, 8, 1.1, 10, 1.4, 13, 1.65, 16, 1.5, 19, 2.0, 22, 2.4],
     "line-opacity": ["interpolate", ["linear"], ["zoom"],
-      8, 0.35, 9, 0.80, 14, 0.90, 15, 0.90, 17, 0],
+      0, 0.50, 5, 0.65, 8, 0.80, 12, 0.90, 15, 0.90, 17, 0.65, 22, 0.75],
   };
 }
 
-function addYardInfrastructure(before) {
-  for (const yard of YARD_DATASETS) {
-    const id = "yard-" + yard.id;
-    map.addSource(id, {
-      type: "geojson",
-      data: yard.url,
-      attribution: "© DCS Spatial Services, extracted 29 December 2026",
-      // A lower tolerance preserves the source-derived connecting geometry.
-      tolerance: 0.125,
-    });
-    map.addLayer({
-      id,
-      type: "line",
-      source: id,
-      minzoom: 8,
-      maxzoom: 17,
-      layout: {"line-cap": "round", "line-join": "round"},
-      paint: yardRailPaint(state.basemap === "dark"),
-    }, before);
-  }
+function addPhysicalInfrastructure(before) {
+  const id = RAIL_INFRASTRUCTURE.id;
+  map.addSource(id, {
+    type: "vector",
+    tiles: [new URL(location.href).origin + RAIL_INFRASTRUCTURE.url],
+    bounds: RAIL_INFRASTRUCTURE.bounds,
+    minzoom: 0,
+    maxzoom: RAIL_INFRASTRUCTURE.maxzoom,
+    attribution: "© DCS Spatial Services, extracted 29 December 2026",
+    promoteId: "OBJECTID",
+  });
+  map.addLayer({
+    id,
+    type: "line",
+    source: id,
+    "source-layer": "rail",
+    // The display layer deliberately has no zoom cutoff, including overzoom.
+    filter: ["==", ["get", "operationalstatus"], 1],
+    layout: {"line-cap": "round", "line-join": "round"},
+    paint: physicalRailPaint(state.basemap === "dark"),
+  }, before);
 }
 
 function addLayers() {
   if (map.getSource("lines")) return;
   const before = overlayLabelId();
-  addYardInfrastructure(before);
+  addPhysicalInfrastructure(before);
   if (infrastructure.length) {
     map.addSource("infrastructure", {
       type: "geojson",
