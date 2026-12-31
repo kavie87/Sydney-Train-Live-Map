@@ -2,6 +2,7 @@
 
 Run: python tests/browser_mobile_layout.py
 Requires Playwright and an installed Chromium (or CHROMIUM_PATH).
+Set BROWSER_ENGINE=webkit to run with Safari's rendering engine.
 The test uses intercepted local assets and does not need an API key or map tiles.
 """
 import os
@@ -12,7 +13,7 @@ from playwright.sync_api import sync_playwright
 
 
 ROOT = Path(__file__).resolve().parents[1] / "public"
-VIEWPORTS = [(320, 568), (375, 667), (390, 844), (430, 932), (844, 390), (860, 800), (1280, 900)]
+VIEWPORTS = [(320, 568), (375, 667), (390, 844), (393, 852), (430, 932), (844, 390), (860, 800), (1280, 900)]
 
 
 def test_fleet_and_colours(page):
@@ -51,6 +52,17 @@ def test_fleet_and_colours(page):
         });
     }"""
     before = page.evaluate(control_layout)
+    if page.viewport_size["width"] <= 860:
+        assert max(r[2] for r in before) - min(r[2] for r in before) < 1, before
+        assert all(abs(r[3] - 44) < 1 for r in before), before
+        rows = {round(r[1]) for r in before}
+        expected_rows = 2 if page.viewport_size["width"] <= 360 else 1
+        assert len(rows) == expected_rows, before
+        assert page.locator("#basemap").evaluate("el => getComputedStyle(el).appearance") == "none"
+        assert page.locator("#fleet-label-text").evaluate("el => el.scrollWidth <= el.clientWidth + 1")
+        actions = [page.locator(selector).bounding_box() for selector in ("#lines-select-all", "#lines-clear-all")]
+        assert abs(actions[0]["width"] - actions[1]["width"]) < 1
+        assert abs(actions[0]["height"] - actions[1]["height"]) < 1
     page.locator("#fleet-label").click()
     after = page.evaluate(control_layout)
     assert before == after, (before, after)
@@ -156,10 +168,14 @@ def test_map_shortcuts(page, mobile):
 
 def run():
     with sync_playwright() as playwright:
-        path = os.environ.get("CHROMIUM_PATH")
-        if not path and not Path(playwright.chromium.executable_path).exists():
-            path = shutil.which("chromium") or shutil.which("google-chrome")
-        browser = playwright.chromium.launch(executable_path=path, headless=True)
+        engine = os.environ.get("BROWSER_ENGINE", "chromium")
+        if engine == "webkit":
+            browser = playwright.webkit.launch(headless=True)
+        else:
+            path = os.environ.get("CHROMIUM_PATH")
+            if not path and not Path(playwright.chromium.executable_path).exists():
+                path = shutil.which("chromium") or shutil.which("google-chrome")
+            browser = playwright.chromium.launch(executable_path=path, headless=True)
         for width, height in VIEWPORTS:
             mobile = width <= 860
             page = browser.new_page(viewport={"width": width, "height": height},
@@ -255,7 +271,7 @@ def run():
                 assert abs(sidebar.bounding_box()["y"] - map_box["y"] - map_box["height"]) < 2
             test_fleet_and_colours(page)
             test_map_shortcuts(page, mobile)
-            print(f"PASS {width}×{height} ({'mobile' if mobile else 'desktop'})")
+            print(f"PASS {engine} {width}×{height} ({'mobile' if mobile else 'desktop'})")
             page.close()
         browser.close()
 
