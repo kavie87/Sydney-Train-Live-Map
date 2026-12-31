@@ -1402,7 +1402,13 @@ function renderTimetable(stops, indexing) {
     </li>`;
   }).join("");
   const next = list.querySelector(".next");
-  if (next) next.scrollIntoView({ block: "nearest" });
+  // Scroll only the timetable, not the surrounding page (notably on phones).
+  if (next) {
+    const row = next.getBoundingClientRect();
+    const viewport = list.getBoundingClientRect();
+    if (row.top < viewport.top) list.scrollTop += row.top - viewport.top;
+    else if (row.bottom > viewport.bottom) list.scrollTop += row.bottom - viewport.bottom;
+  }
 }
 
 async function loadTimetable(vehicle) {
@@ -1970,6 +1976,10 @@ function focusTrain(vehicle) {
   renderTrains();
   showDetail(vehicle);
   applyMap();
+  // A train chosen from the mobile list is now shown near the top of the page.
+  if (window.matchMedia("(max-width: 860px)").matches) {
+    $("map").scrollIntoView({ block: "start" });
+  }
   if (!mapReady) return;
   map.flyTo({ center: [vehicle.lon, vehicle.lat], zoom: Math.max(map.getZoom(), 13), duration: 700 });
 }

@@ -399,11 +399,54 @@ dialog label { display: grid; gap: 6px; color: var(--text); }
 .maplibregl-ctrl-group button { filter: invert(1); }
 
 @media (max-width: 860px) {
+  /* A phone has a scrolling page, not the desktop's fixed-height grid.
+     Keep the map, selected train and sidebar in separate, natural-height rows. */
   #app {
-    grid-template-columns: 1fr;
-    grid-template-rows: 46vh auto 1fr;
+    height: auto;
+    min-height: 100vh;
+    min-height: 100svh;
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: auto auto auto;
     grid-template-areas: "map" "detail" "side";
+    align-content: start;
   }
-  .lines { max-height: 180px; }
-  #detail { max-height: 220px; }
+  #map {
+    min-height: 0;
+    height: clamp(180px, 44vh, 420px);
+    height: clamp(180px, 44svh, 420px);
+  }
+  #detail { max-height: none; min-width: 0; }
+  .detail-bar { padding: 12px 12px 6px; }
+  .facts { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px 12px; }
+  #detail-close {
+    flex: none;
+    width: 44px;
+    height: 44px;
+    border-radius: 8px;
+    background: var(--panel-2);
+  }
+  #timetable { max-height: 200px; min-height: 0; }
+  #timetable li {
+    grid-template-columns: 52px minmax(0, 1fr) auto;
+    gap: 8px;
+    overflow-wrap: anywhere;
+  }
+  #timetable li.muted { white-space: normal; }
+
+  .sidebar { min-width: 0; border-right: 0; }
+  .brand p { overflow-wrap: anywhere; }
+  .tools { min-width: 0; }
+  #search { font-size: 16px; min-height: 44px; }
+  .tool-row button, .tool-row select, .fleet-menu summary { min-height: 44px; }
+  .fleet-menu { min-width: 0; max-width: 100%; }
+  .fleet-menu summary { display: flex; align-items: center; overflow-wrap: anywhere; }
+  .fleet-menu > div {
+    position: static;
+    min-width: 0;
+    margin-top: 4px;
+  }
+  .train-bar { flex-wrap: wrap; }
+  .lines { flex: none; max-height: 180px; }
+  .trains { flex: none; max-height: 260px; }
+  footer { padding-bottom: calc(12px + env(safe-area-inset-bottom, 0px)); }
 }
