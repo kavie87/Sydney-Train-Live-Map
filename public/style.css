@@ -154,7 +154,7 @@ h2 { font-size: 12px; letter-spacing: 0.08em; text-transform: uppercase; color: 
 
 .tools { padding: 0 14px 10px; display: grid; gap: 8px; }
 
-#search, select, .tool-row button, .dialog-actions button, footer button {
+#search, select, .tool-row button, .line-bar button, .dialog-actions button, footer button {
   background: var(--panel-2);
   border: 1px solid var(--line);
   border-radius: 8px;
@@ -217,7 +217,7 @@ h2 { font-size: 12px; letter-spacing: 0.08em; text-transform: uppercase; color: 
   visibility: hidden;
 }
 #fleet-all[aria-pressed="true"]::after { visibility: visible; }
-.tool-row button, .tool-row select, footer button, .dialog-actions button {
+.tool-row button, .tool-row select, .line-bar button, footer button, .dialog-actions button {
   padding: 6px 8px;
   cursor: pointer;
 }
@@ -225,6 +225,17 @@ h2 { font-size: 12px; letter-spacing: 0.08em; text-transform: uppercase; color: 
   background: #243246;
   border-color: #3d5d7c;
 }
+
+.line-bar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 0 14px 6px;
+}
+.line-bar h2 { margin-right: auto; }
+.line-bar button { font-size: 12px; }
+.line-bar button:disabled { opacity: 0.45; cursor: default; }
 
 .lines, .trains { overflow: auto; min-height: 0; }
 .lines { flex: 0 1 auto; max-height: 46%; padding: 0 8px 8px; }
@@ -453,13 +464,24 @@ dialog label { display: grid; gap: 6px; color: var(--text); }
   .tools { min-width: 0; }
   #search { font-size: 16px; min-height: 44px; }
   .tool-row button, .tool-row select, .fleet-menu summary { min-height: 44px; }
-  .fleet-menu { min-width: 0; max-width: 100%; }
+  .tool-row { position: relative; align-items: flex-start; }
+  .fleet-menu { position: static; min-width: 0; max-width: 100%; }
   .fleet-menu summary { display: flex; align-items: center; overflow-wrap: anywhere; }
+  /* Anchor the popover to the toolbar on phones, keeping every other
+     control unchanged and preventing the dropdown from overflowing an edge. */
   .fleet-menu > div {
-    position: static;
-    min-width: 0;
-    margin-top: 4px;
+    position: absolute;
+    top: calc(100% + 4px);
+    left: auto;
+    right: 0;
+    min-width: min(190px, 100%);
+    max-width: 100%;
+    width: max-content;
+    max-height: 60vh;
+    max-height: 60svh;
+    overflow-y: auto;
   }
+  .line-bar button { min-height: 44px; }
   .train-bar { flex-wrap: wrap; }
   .lines { flex: none; max-height: 180px; }
   .trains { flex: none; max-height: 260px; }

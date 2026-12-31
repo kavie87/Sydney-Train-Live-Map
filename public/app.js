@@ -769,6 +769,19 @@ function saveVisible() {
   localStorage.setItem(VISIBLE_KEY, JSON.stringify([...state.lines]));
 }
 
+function syncLineControls() {
+  $("lines-select-all").disabled = !catalog.length || catalog.every(line => state.lines.has(line.code));
+  $("lines-clear-all").disabled = !catalog.some(line => state.lines.has(line.code));
+}
+
+function setAllLines(visible) {
+  state.lines = new Set(visible ? catalog.map(line => line.code) : []);
+  saveVisible();
+  renderLines();
+  renderTrains();
+  applyMap();
+}
+
 function lineCounts() {
   const counts = new Map();
   for (const vehicle of state.vehicles) {
@@ -818,6 +831,7 @@ function renderLines() {
     return `<button type="button" class="group-btn" data-group="${esc(name)}">${esc(name)}</button>${rows}`;
   }).join("");
   syncColourReset();
+  syncLineControls();
 }
 
 function renderTrains() {
@@ -1461,7 +1475,8 @@ function shownOpacity(sharp) {
 
 function fleetLabel() {
   if (!state.fleets.size) return "All trains";
-  return FLEET_NAMES.filter(([id]) => state.fleets.has(id)).map(([, name]) => name).join(", ");
+  if (state.fleets.size > 1) return `${state.fleets.size} selected`;
+  return FLEET_NAMES.find(([id]) => state.fleets.has(id))?.[1] || "All trains";
 }
 
 function syncFleetMenu() {
@@ -1470,6 +1485,8 @@ function syncFleetMenu() {
   }
   $("fleet-all").setAttribute("aria-pressed", String(state.fleets.size === 0));
   $("fleet-label").textContent = fleetLabel();
+  $("fleet-label").title = FLEET_NAMES.filter(([id]) => state.fleets.has(id))
+    .map(([, name]) => name).join(", ") || "All train types";
 }
 
 let visibleNameKey = null;
@@ -1973,15 +1990,18 @@ function setBasemap(name) {
   });
 }
 
+function revealMapOnMobile() {
+  if (window.matchMedia("(max-width: 860px)").matches) {
+    $("map").scrollIntoView({ block: "start" });
+  }
+}
+
 function focusTrain(vehicle) {
   state.selectedId = vehicle.id;
   renderTrains();
   showDetail(vehicle);
   applyMap();
-  // A train chosen from the mobile list is now shown near the top of the page.
-  if (window.matchMedia("(max-width: 860px)").matches) {
-    $("map").scrollIntoView({ block: "start" });
-  }
+  revealMapOnMobile();
   if (!mapReady) return;
   map.flyTo({ center: [vehicle.lon, vehicle.lat], zoom: Math.max(map.getZoom(), 13), duration: 700 });
 }
@@ -2064,9 +2084,11 @@ function wire() {
   });
   $("view-sydney").addEventListener("click", () => {
     fit(boundsFor((feature) => feature.properties.group === "Sydney Trains" || feature.properties.group === "Metro"), 11);
+    revealMapOnMobile();
   });
   $("view-network").addEventListener("click", () => {
     fit(boundsFor(() => true), 8);
+    revealMapOnMobile();
   });
   $("basemap").addEventListener("change", (event) => setBasemap(event.target.value));
   $("fleet-all").addEventListener("click", () => {
@@ -2112,12 +2134,15 @@ function wire() {
     renderTrains();
     applyMap();
   });
+  $("lines-select-all").addEventListener("click", () => setAllLines(true));
+  $("lines-clear-all").addEventListener("click", () => setAllLines(false));
   $("lines").addEventListener("change", (event) => {
     const box = event.target;
     if (box.dataset.line && box.type === "checkbox") {
       if (box.checked) state.lines.add(box.dataset.line);
       else state.lines.delete(box.dataset.line);
       saveVisible();
+      syncLineControls();
       renderTrains();
       applyMap();
     }

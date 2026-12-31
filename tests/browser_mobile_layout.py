@@ -42,7 +42,22 @@ def test_fleet_and_colours(page):
     assert count.inner_text() == "4"
     assert not reset.is_visible()
 
+    # A dropdown must not stretch or relocate the other toolbar buttons.
+    control_layout = """() => {
+        const toolbar = document.querySelector(".tool-row").getBoundingClientRect();
+        return ["view-sydney", "view-network", "fleet-label", "basemap"].map(id => {
+            const r = document.getElementById(id).getBoundingClientRect();
+            return [r.x-toolbar.x, r.y-toolbar.y, r.width, r.height];
+        });
+    }"""
+    before = page.evaluate(control_layout)
     page.locator("#fleet-label").click()
+    after = page.evaluate(control_layout)
+    assert before == after, (before, after)
+    assert page.locator("#fleet-options").evaluate("""el => {
+        const r = el.getBoundingClientRect();
+        return r.left >= -1 && r.right <= innerWidth + 1;
+    }""")
     assert all_trains.get_attribute("aria-pressed") == "true"
     page.locator('#fleet-options input[value="working"]').check()
     assert count.inner_text() == "1"
@@ -69,6 +84,22 @@ def test_fleet_and_colours(page):
     assert count.inner_text() == "3"
     assert not page.locator('input[type="checkbox"][data-line="BMT"]').is_checked()
 
+    # Select/Clear all applies to every line across all groups and persists.
+    line_checks = page.locator("#lines input[type='checkbox']")
+    select_all = page.locator("#lines-select-all")
+    clear_all = page.locator("#lines-clear-all")
+    assert select_all.is_enabled() and clear_all.is_enabled()
+    clear_all.click()
+    assert page.locator("#lines input[type='checkbox']:checked").count() == 0
+    assert page.evaluate("JSON.parse(localStorage.getItem(VISIBLE_KEY))") == []
+    assert count.inner_text() == "1"  # Other trains remain independently enabled.
+    assert clear_all.is_disabled() and select_all.is_enabled()
+    select_all.click()
+    assert page.locator("#lines input[type='checkbox']:checked").count() == line_checks.count() == 3
+    assert set(page.evaluate("JSON.parse(localStorage.getItem(VISIBLE_KEY))")) == {"T1", "BMT", "M"}
+    assert count.inner_text() == "4"
+    assert select_all.is_disabled() and clear_all.is_enabled()
+
     # The reset action appears only for customised colours.
     swatch = page.locator('[data-colour="T1"]')
     swatch.evaluate("""el => {
@@ -90,6 +121,37 @@ def test_fleet_and_colours(page):
     }""")
     assert not reset.is_visible()
     assert page.evaluate("localStorage.getItem(COLOUR_KEY)") is None
+
+
+def test_map_shortcuts(page, mobile):
+    # Exercise existing bounds selection and new mobile scroll using a map stub.
+    page.evaluate("""() => {
+        window.maplibregl = {LngLatBounds: class {
+            constructor() { this.coords = []; }
+            extend(coord) { this.coords.push(coord); }
+        }};
+        lineFeatures = [
+            {properties: {group: "Sydney Trains"}, geometry: {type: "LineString", coordinates: [[151,-33],[151.1,-33.1]]}},
+            {properties: {group: "Metro"}, geometry: {type: "LineString", coordinates: [[151.2,-33.2],[151.3,-33.3]]}},
+            {properties: {group: "Regional"}, geometry: {type: "LineString", coordinates: [[145,-34],[146,-35]]}}
+        ];
+        map = {
+            getCanvas: () => ({clientWidth: 400, clientHeight: 400}),
+            fitBounds: (bounds, options) => {window.lastFit = {coords: bounds.coords, zoom: options.maxZoom};}
+        };
+        mapReady = true;
+    }""")
+    page.locator("#view-sydney").click()
+    fit = page.evaluate("lastFit")
+    assert len(fit["coords"]) == 4 and fit["zoom"] == 11
+    if mobile:
+        assert page.evaluate("scrollY") <= 1
+    page.locator("#view-network").click()
+    fit = page.evaluate("lastFit")
+    assert len(fit["coords"]) == 6 and fit["zoom"] == 8
+    if mobile:
+        assert page.evaluate("scrollY") <= 1
+    assert page.locator("#lines input[type='checkbox']:checked").count() == 3
 
 
 def run():
@@ -192,6 +254,7 @@ def run():
                 map_box = page.locator("#map").bounding_box()
                 assert abs(sidebar.bounding_box()["y"] - map_box["y"] - map_box["height"]) < 2
             test_fleet_and_colours(page)
+            test_map_shortcuts(page, mobile)
             print(f"PASS {width}×{height} ({'mobile' if mobile else 'desktop'})")
             page.close()
         browser.close()
