@@ -63,6 +63,16 @@ def test_fleet_and_colours(page):
         actions = [page.locator(selector).bounding_box() for selector in ("#lines-select-all", "#lines-clear-all")]
         assert abs(actions[0]["width"] - actions[1]["width"]) < 1
         assert abs(actions[0]["height"] - actions[1]["height"]) < 1
+    else:
+        toolbar = page.locator(".tool-row").bounding_box()
+        heading = page.locator(".line-bar h2").bounding_box()
+        first = page.locator("#lines-select-all").bounding_box()
+        second = page.locator("#lines-clear-all").bounding_box()
+        assert abs(first["x"] - toolbar["x"]) < 1
+        assert first["y"] >= toolbar["y"] + toolbar["height"] - 1
+        assert abs(first["y"] - second["y"]) < 1
+        assert abs(first["width"] - second["width"]) < 1
+        assert heading["y"] >= first["y"] + first["height"] - 1
     page.locator("#fleet-label").click()
     after = page.evaluate(control_layout)
     assert before == after, (before, after)

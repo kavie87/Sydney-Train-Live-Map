@@ -237,6 +237,22 @@ h2 { font-size: 12px; letter-spacing: 0.08em; text-transform: uppercase; color: 
 .line-bar button { font-size: 12px; }
 .line-bar button:disabled { opacity: 0.45; cursor: default; }
 
+/* On desktop, keep the line actions with the tools above, with a separate
+   left-aligned heading for the list. Preserve the compact mobile layout. */
+@media (min-width: 861px) {
+  .line-bar {
+    display: grid;
+    grid-template-columns: repeat(2, 76px);
+    align-items: center;
+  }
+  .line-bar button { grid-row: 1; width: 100%; }
+  .line-bar h2 {
+    grid-row: 2;
+    grid-column: 1 / -1;
+    margin: 4px 0 0;
+  }
+}
+
 .lines, .trains { overflow: auto; min-height: 0; }
 .lines { flex: 0 1 auto; max-height: 46%; padding: 0 8px 8px; }
 .trains { flex: 1; padding: 0 8px 8px; }
