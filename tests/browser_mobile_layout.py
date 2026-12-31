@@ -15,6 +15,83 @@ ROOT = Path(__file__).resolve().parents[1] / "public"
 VIEWPORTS = [(320, 568), (375, 667), (390, 844), (430, 932), (844, 390), (860, 800), (1280, 900)]
 
 
+def test_fleet_and_colours(page):
+    """Exercise the real filter and colour controls with representative trains."""
+    page.evaluate("""() => {
+        catalog = [
+            {code: "T1", name: "Western", group: "Sydney Trains", color: "#f99d1c", official: "#f99d1c"},
+            {code: "BMT", name: "Blue Mountains", group: "Intercity", color: "#f99d1c", official: "#f99d1c"},
+            {code: "M", name: "Metro", group: "Metro", color: "#009ca6", official: "#009ca6"}
+        ];
+        state.lines = new Set(catalog.map(line => line.code));
+        state.hasKey = true;
+        state.vehicles = [
+            {id: "working", run: "181K", line: "T1", group: "Sydney Trains"},
+            {id: "intercity", run: "B123", line: "BMT", group: "Intercity"},
+            {id: "metro", run: "M123", line: "M", group: "Metro"},
+            {id: "unknown", run: "X123"}
+        ].map(vehicle => ({...vehicle, timestamp: Date.now()/1000, name: "Test train"}));
+        renderLines();
+        renderTrains();
+        syncFleetMenu();
+    }""")
+    count = page.locator("#train-count")
+    menu = page.locator("#fleet-menu")
+    all_trains = page.locator("#fleet-all")
+    reset = page.locator("#colours-reset")
+    assert count.inner_text() == "4"
+    assert not reset.is_visible()
+
+    page.locator("#fleet-label").click()
+    assert all_trains.get_attribute("aria-pressed") == "true"
+    page.locator('#fleet-options input[value="working"]').check()
+    assert count.inner_text() == "1"
+    assert all_trains.get_attribute("aria-pressed") == "false"
+    page.locator('#fleet-options input[value="intercity"]').check()
+    assert count.inner_text() == "2"
+    all_trains.click()
+    assert menu.get_attribute("open") is None
+    assert page.locator("#fleet-label").inner_text() == "All trains"
+    assert count.inner_text() == "4"  # Includes Metro and uncategorised trains.
+    assert page.evaluate("JSON.parse(localStorage.getItem(PREFS_KEY)).fleets.length") == 0
+    page.locator("#fleet-label").click()
+    assert all_trains.get_attribute("aria-pressed") == "true"
+    assert page.locator("#fleet-options input:checked").count() == 0
+    page.locator("#fleet-label").click()
+
+    # All trains clears the fleet filter, not other independent filters.
+    page.locator('input[type="checkbox"][data-line="BMT"]').uncheck()
+    assert count.inner_text() == "3"
+    page.locator("#fleet-label").click()
+    page.locator('#fleet-options input[value="intercity"]').check()
+    assert count.inner_text() == "1"
+    all_trains.click()
+    assert count.inner_text() == "3"
+    assert not page.locator('input[type="checkbox"][data-line="BMT"]').is_checked()
+
+    # The reset action appears only for customised colours.
+    swatch = page.locator('[data-colour="T1"]')
+    swatch.evaluate("""el => {
+        el.value = "#123456";
+        el.dispatchEvent(new Event("input", {bubbles: true}));
+    }""")
+    assert reset.is_visible()
+    assert reset.inner_text() == "Reset line colours"
+    assert page.evaluate("JSON.parse(localStorage.getItem(COLOUR_KEY)).T1") == "#123456"
+    reset.click()
+    assert not reset.is_visible()
+    assert swatch.input_value() == "#f99d1c"
+    assert page.evaluate("localStorage.getItem(COLOUR_KEY)") is None
+    swatch.evaluate("""el => {
+        el.value = "#123456";
+        el.dispatchEvent(new Event("input", {bubbles: true}));
+        el.value = "#f99d1c";
+        el.dispatchEvent(new Event("input", {bubbles: true}));
+    }""")
+    assert not reset.is_visible()
+    assert page.evaluate("localStorage.getItem(COLOUR_KEY)") is None
+
+
 def run():
     with sync_playwright() as playwright:
         path = os.environ.get("CHROMIUM_PATH")
@@ -114,6 +191,7 @@ def run():
             if mobile:
                 map_box = page.locator("#map").bounding_box()
                 assert abs(sidebar.bounding_box()["y"] - map_box["y"] - map_box["height"]) < 2
+            test_fleet_and_colours(page)
             print(f"PASS {width}×{height} ({'mobile' if mobile else 'desktop'})")
             page.close()
         browser.close()

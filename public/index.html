@@ -6,7 +6,7 @@
   <title>Sydney Rail Map</title>
   <link rel="icon" href="favicon.svg">
   <link rel="stylesheet" href="vendor/maplibre-gl.css">
-  <link rel="stylesheet" href="style.css?v=11">
+  <link rel="stylesheet" href="style.css?v=12">
 </head>
 <body>
   <div id="app">
@@ -30,6 +30,7 @@
           <details class="fleet-menu" id="fleet-menu">
             <summary id="fleet-label">All trains</summary>
             <div id="fleet-options">
+              <button type="button" id="fleet-all" aria-pressed="true">All trains</button>
               <label><input type="checkbox" value="working"> Working</label>
               <label><input type="checkbox" value="intercity"> Intercity</label>
               <label><input type="checkbox" value="regional"> Regional</label>
@@ -58,7 +59,7 @@
       <div id="trains" class="trains"></div>
       <p id="banner" class="banner" hidden></p>
       <footer>
-        <button type="button" id="colours-reset">Official colours</button>
+        <button type="button" id="colours-reset" hidden>Reset line colours</button>
         <p>Coloured lines: service routes. Grey tracks: mapped rail infrastructure. Train markers: reported positions.</p>
         <p>Route shapes and colours © Transport for NSW, CC BY 4.0. Map data © OpenStreetMap contributors, OpenFreeMap.</p>
         <p>Rossmore railway data © DCS Spatial Services, extracted 29 December 2026.</p>
@@ -87,6 +88,6 @@
   </div>
 
   <script src="vendor/maplibre-gl.js"></script>
-  <script src="app.js?v=70"></script>
+  <script src="app.js?v=71"></script>
 </body>
 </html>

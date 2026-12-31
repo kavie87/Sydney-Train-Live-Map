@@ -202,6 +202,21 @@ h2 { font-size: 12px; letter-spacing: 0.08em; text-transform: uppercase; color: 
   cursor: pointer;
 }
 .fleet-menu label:hover { background: var(--panel-2); }
+#fleet-all {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  width: 100%;
+  gap: 8px;
+  text-align: left;
+  font-weight: 600;
+  margin-bottom: 4px;
+}
+#fleet-all::after {
+  content: "✓";
+  visibility: hidden;
+}
+#fleet-all[aria-pressed="true"]::after { visibility: visible; }
 .tool-row button, .tool-row select, footer button, .dialog-actions button {
   padding: 6px 8px;
   cursor: pointer;

@@ -817,6 +817,7 @@ function renderLines() {
     }).join("");
     return `<button type="button" class="group-btn" data-group="${esc(name)}">${esc(name)}</button>${rows}`;
   }).join("");
+  syncColourReset();
 }
 
 function renderTrains() {
@@ -1467,6 +1468,7 @@ function syncFleetMenu() {
   for (const box of document.querySelectorAll("#fleet-options input")) {
     box.checked = state.fleets.has(box.value);
   }
+  $("fleet-all").setAttribute("aria-pressed", String(state.fleets.size === 0));
   $("fleet-label").textContent = fleetLabel();
 }
 
@@ -2008,6 +2010,11 @@ async function poll() {
   applyMap();
 }
 
+function syncColourReset() {
+  $("colours-reset").hidden = !catalog.some(line =>
+    validColour(line.official) && String(line.color).toLowerCase() !== line.official.toLowerCase());
+}
+
 function setColour(code, colour) {
   if (!validColour(colour)) return;
   for (const feature of lineFeatures) {
@@ -2016,8 +2023,14 @@ function setColour(code, colour) {
   const line = catalog.find((item) => item.code === code);
   if (line) line.color = colour;
   const overrides = colourOverrides();
-  overrides[code] = colour;
-  localStorage.setItem(COLOUR_KEY, JSON.stringify(overrides));
+  if (line && validColour(line.official) && colour.toLowerCase() === line.official.toLowerCase()) {
+    delete overrides[code];
+  } else {
+    overrides[code] = colour;
+  }
+  if (Object.keys(overrides).length) localStorage.setItem(COLOUR_KEY, JSON.stringify(overrides));
+  else localStorage.removeItem(COLOUR_KEY);
+  syncColourReset();
   if (mapReady && map.getSource("lines")) {
     map.getSource("lines").setData({ type: "FeatureCollection", features: lineFeatures });
   }
@@ -2056,12 +2069,21 @@ function wire() {
     fit(boundsFor(() => true), 8);
   });
   $("basemap").addEventListener("change", (event) => setBasemap(event.target.value));
+  $("fleet-all").addEventListener("click", () => {
+    state.fleets.clear();
+    syncFleetMenu();
+    savePrefs();
+    renderTrains();
+    applyMap();
+    $("fleet-menu").open = false;
+    $("fleet-label").focus();
+  });
   $("fleet-options").addEventListener("change", (event) => {
     const box = event.target;
     if (!box || box.type !== "checkbox" || !FLEET_IDS.has(box.value)) return;
     if (box.checked) state.fleets.add(box.value);
     else state.fleets.delete(box.value);
-    $("fleet-label").textContent = fleetLabel();
+    syncFleetMenu();
     savePrefs();
     if (box.checked && box.value === "regional") {
       state.lines.add("REG");
