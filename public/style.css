@@ -463,10 +463,59 @@ dialog label { display: grid; gap: 6px; color: var(--text); }
   .brand p { overflow-wrap: anywhere; }
   .tools { min-width: 0; }
   #search { font-size: 16px; min-height: 44px; }
-  .tool-row button, .tool-row select, .fleet-menu summary { min-height: 44px; }
-  .tool-row { position: relative; align-items: flex-start; }
+  .tool-row {
+    position: relative;
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    align-items: start;
+  }
+  .tool-row > button, .tool-row > select, .fleet-menu summary {
+    width: 100%;
+    height: 44px;
+    min-height: 44px;
+    min-width: 0;
+    font-size: 14px;
+    padding: 0 4px;
+  }
   .fleet-menu { position: static; min-width: 0; max-width: 100%; }
-  .fleet-menu summary { display: flex; align-items: center; overflow-wrap: anywhere; }
+  .fleet-menu summary {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 4px;
+  }
+  #fleet-label-text {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .fleet-menu summary::after {
+    content: "";
+    flex: none;
+    width: 5px;
+    height: 5px;
+    border: solid currentColor;
+    border-width: 0 1.5px 1.5px 0;
+    transform: translateY(-1px) rotate(45deg);
+  }
+  .fleet-menu[open] summary::after {
+    transform: translateY(1px) rotate(225deg);
+  }
+  #fleet-all { min-height: 44px; }
+  #basemap {
+    /* iOS Safari's native select bezel ignores the adjacent button height.
+       Keep the native picker, but style its closed control like the buttons. */
+    -webkit-appearance: none;
+    appearance: none;
+    text-align: center;
+    text-align-last: center;
+    padding: 0 18px 0 4px;
+    background-image: linear-gradient(45deg, transparent 50%, var(--text) 50%),
+                      linear-gradient(135deg, var(--text) 50%, transparent 50%);
+    background-position: right 11px center, right 6px center;
+    background-size: 5px 5px;
+    background-repeat: no-repeat;
+  }
   /* Anchor the popover to the toolbar on phones, keeping every other
      control unchanged and preventing the dropdown from overflowing an edge. */
   .fleet-menu > div {
@@ -481,9 +530,14 @@ dialog label { display: grid; gap: 6px; color: var(--text); }
     max-height: 60svh;
     overflow-y: auto;
   }
-  .line-bar button { min-height: 44px; }
+  .line-bar { padding-bottom: 4px; }
+  .line-bar button { min-height: 36px; min-width: 76px; padding: 5px 9px; }
   .train-bar { flex-wrap: wrap; }
   .lines { flex: none; max-height: 180px; }
   .trains { flex: none; max-height: 260px; }
   footer { padding-bottom: calc(12px + env(safe-area-inset-bottom, 0px)); }
+}
+
+@media (max-width: 360px) {
+  .tool-row { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }

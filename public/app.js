@@ -1484,7 +1484,7 @@ function syncFleetMenu() {
     box.checked = state.fleets.has(box.value);
   }
   $("fleet-all").setAttribute("aria-pressed", String(state.fleets.size === 0));
-  $("fleet-label").textContent = fleetLabel();
+  $("fleet-label-text").textContent = fleetLabel();
   $("fleet-label").title = FLEET_NAMES.filter(([id]) => state.fleets.has(id))
     .map(([, name]) => name).join(", ") || "All train types";
 }
